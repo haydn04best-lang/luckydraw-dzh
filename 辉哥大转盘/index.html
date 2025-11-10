@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>幸运大转盘</title>
+  <style>
+    :root{--accent:#ff3b30}
+    html,body{height:100%}
+    body{font-family: "Helvetica Neue", Arial, sans-serif; margin:0; background: linear-gradient(180deg,#f7fbff,#eef6ff); display:flex; align-items:center; justify-content:center; min-height:100vh}
+    .wrap{width:100%;max-width:420px;padding:18px;box-sizing:border-box;text-align:center}
+
+    .wheel-wrap{position:relative;margin:10px auto;width:360px;height:360px}
+    canvas#wheel{width:100%;height:100%;border-radius:50%;box-shadow:0 12px 30px rgba(15,23,42,.12);background:transparent}
+    .pointer{position:absolute;left:50%;top:50%;width:0;height:0;transform:translate(-50%,-50%)}
+    .pointer::after{content:'';position:absolute;top:-186px;left:-12px;width:0;height:0;border-left:12px solid transparent;border-right:12px solid transparent;border-bottom:36px solid var(--accent);border-radius:2px}
+
+    .spin-btn{display:inline-block;margin-top:12px;padding:14px 22px;background:linear-gradient(180deg,#ff7b6b,#ff3b30);color:#fff;border-radius:999px;font-weight:800;cursor:pointer;box-shadow:0 10px 26px rgba(255,59,48,.25);user-select:none;border:0}
+    .spin-btn[disabled]{opacity:.5;pointer-events:none}
+
+    .center-btn{
+      position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
+      width:120px; height:120px; border-radius:999px; display:flex; align-items:center; justify-content:center;
+      background: radial-gradient(circle at 30% 30%, #ffd06b, #ff6b6b);
+      box-shadow: 0 12px 30px rgba(255,107,107,.25), inset 0 -6px 18px rgba(0,0,0,.12);
+      color:#fff; font-weight:900; font-size:18px; user-select:none; z-index:10;
+    }
+    .center-btn:active{transform:translate(-50%,-50%) scale(.98)}
+
+    .hint{font-size:13px;color:#6b7280;margin-top:8px}
+
+    /* modal */
+    .modal{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.45);visibility:hidden;opacity:0;transition:opacity .25s;z-index:60}
+    .modal.show{visibility:visible;opacity:1}
+    .card{width:92%;max-width:520px;background:linear-gradient(180deg,#11182480,#111824a8);border-radius:12px;padding:18px;box-shadow:0 20px 50px rgba(2,6,23,.45);text-align:center;position:relative;overflow:hidden;color:#fff}
+    .prize-title{display:inline-block;padding:6px 12px;border-radius:8px;font-weight:900;font-size:26px;background:linear-gradient(90deg,#ffd54d,#ffb84d);-webkit-background-clip:text;background-clip:text;color:transparent;text-shadow:0 6px 30px rgba(255,200,90,.45)}
+    .prize-image{max-width:90%;display:block;margin:12px auto;border-radius:8px;box-shadow:0 12px 30px rgba(0,0,0,.4)}
+    .close-btn{margin-top:6px;padding:10px 16px;border-radius:999px;border:0;background:#ffd54d;color:#111;cursor:pointer;font-weight:800}
+
+    /* big gold sparkling text */
+    .gold-title{
+      font-size:34px; font-weight:900; line-height:1.1; margin-top:8px;
+      color:transparent; -webkit-background-clip:text; background-clip:text;
+      background-image: linear-gradient(90deg,#fff7d6 0%, #ffd54d 40%, #ffb347 60%, #ff6b6b 100%);
+      text-shadow: 0 8px 30px rgba(255,160,60,.65), 0 2px 8px rgba(0,0,0,.35);
+      -webkit-text-stroke: 1px rgba(255,255,255,0.06);
+      animation: glow 1.6s ease-in-out infinite;
+    }
+    @keyframes glow{
+      0%{filter:brightness(1); text-shadow: 0 8px 30px rgba(255,160,60,.45);}
+      50%{filter:brightness(1.25); text-shadow: 0 12px 40px rgba(255,190,80,.9);}
+      100%{filter:brightness(1); text-shadow: 0 8px 30px rgba(255,160,60,.45);}
+    }
+
+    canvas#fx{position:fixed;left:0;top:0;pointer-events:none;z-index:50}
+
+    @media(max-width:420px){.wheel-wrap{width:300px;height:300px}.prize-title{font-size:18px}.gold-title{font-size:22px}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h2 style="margin-bottom:6px">幸运大转盘</h2>
+    <div class="wheel-wrap" id="wheelWrap">
+      <canvas id="wheel" width="720" height="720"></canvas>
+      <div class="center-btn" id="centerBtn">开始抽奖</div>
+      <div class="pointer" aria-hidden="true"></div>
+    </div>
+    <div style="margin-top:8px">
+      <button id="spin" class="spin-btn">备用按钮</button>
+    </div>
+    <div class="hint">提示：点屏幕中间的“开始抽奖”或下方按钮都可以开始。</div>
+  </div>
+
+  <canvas id="fx"></canvas>
+
+  <div id="modal" class="modal" role="dialog" aria-hidden="true">
+    <div class="card">
+      <div id="prizeText" class="gold-title">恭喜中奖！</div>
+      <img id="prizeImg" class="prize-image" src="1.jpg" alt="奖品图">
+      <div style="margin-top:6px"><button id="closeBtn" class="close-btn">知道了 & 再来一次</button></div>
+    </div>
+  </div>
+
+  <script>
+    // 奖项配置（概率仅用于抽取，扇区角度均等）
+    const prizes = [
+      {label:'特等奖', desc:'给邓振辉大哥提一辆兰博基尼', prob:0.5, img:'1.jpg'},
+      {label:'一等奖', desc:'帮邓振辉大哥清空双十一购物车', prob:0.25, img:'2.jpg'},
+      {label:'二等奖', desc:'请邓振辉大哥吃人均500吃饭', prob:0.125, img:'3.jpg'},
+      {label:'三等奖', desc:'请邓振辉大哥吃一次疯狂星期四', prob:0.0625, img:'4.jpg'},
+      {label:'谢谢惠顾', desc:'你这个狗运气怪不得找不到女朋友', prob:0.0625, img:'5.jpg'}
+    ];
+
+    // 颜色和扇区文字
+    const sectorColors = ['#ff9aa2','#ffd580','#b2f5ea','#c6b4ff','#f5c6ff'];
+    const sectorNames = prizes.map(p=>p.label);
+
+    // canvas setup
+    const canvas = document.getElementById('wheel');
+    const ctx = canvas.getContext('2d');
+    const size = Math.min(canvas.width, canvas.height);
+    const cx = canvas.width/2, cy = canvas.height/2, radius = size/2 - 10;
+
+    let rotation = 0; // degrees
+    const sectorCount = sectorNames.length;
+    const sectorAngle = 360 / sectorCount;
+
+    function drawWheel(rot){
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      ctx.save();
+      ctx.translate(cx,cy);
+      ctx.rotate(rot * Math.PI/180);
+
+      for(let i=0;i<sectorCount;i++){
+        const start = i*sectorAngle;
+        ctx.beginPath();
+        ctx.moveTo(0,0);
+        ctx.arc(0,0,radius,toRad(start),toRad(start+sectorAngle));
+        ctx.closePath();
+        ctx.fillStyle = sectorColors[i%sectorColors.length];
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
+
+        // 文本写在扇区中间
+        ctx.save();
+        const mid = start + sectorAngle/2;
+        ctx.rotate(toRad(mid));
+        ctx.translate(radius*0.62,0);
+        ctx.rotate(Math.PI/2);
+        ctx.fillStyle = '#111';
+        ctx.font = 'bold 28px sans-serif';
+        ctx.textAlign = 'center';
+        wrapChinese(ctx, sectorNames[i], 0, -10, 140, 34);
+        ctx.restore();
+      }
+
+      ctx.restore();
+
+      // center circle (visual only)
+      ctx.beginPath(); ctx.arc(cx,cy,64,0,Math.PI*2); ctx.fillStyle='#ff6b6b'; ctx.fill();
+      ctx.beginPath(); ctx.arc(cx,cy,52,0,Math.PI*2); ctx.fillStyle='#fff'; ctx.fill();
+      ctx.fillStyle='#ff6b6b'; ctx.font='bold 20px sans-serif'; ctx.textAlign='center'; ctx.fillText('抽奖',cx,cy+8);
+
+      // 画顶部指针（12点）
+      ctx.beginPath(); ctx.moveTo(cx, cy - radius - 6); ctx.lineTo(cx-14, cy - radius - 46); ctx.lineTo(cx+14, cy - radius - 46); ctx.closePath(); ctx.fillStyle='var(--accent)'; ctx.fill();
+    }
+
+    drawWheel(rotation);
+
+    function toRad(d){return d*Math.PI/180}
+
+    function wrapChinese(ctx, text, x, y, maxWidth, lineHeight){
+      const per = 4;
+      const parts = [];
+      for(let i=0;i<text.length;i+=per) parts.push(text.slice(i,i+per));
+      for(let i=0;i<parts.length;i++) ctx.fillText(parts[i], x, y + i*lineHeight);
+    }
+
+    // 权重随机函数，返回 prize index
+    function weightedChoice(){
+      const r = Math.random();
+      let acc = 0;
+      for(let i=0;i<prizes.length;i++){
+        acc += prizes[i].prob;
+        if(r < acc) return i;
+      }
+      return prizes.length-1;
+    }
+
+    // 旋转并停到指定索引扇区
+    const centerBtn = document.getElementById('centerBtn');
+    const spinBtn = document.getElementById('spin');
+    const modal = document.getElementById('modal');
+    const prizeText = document.getElementById('prizeText');
+    const prizeImg = document.getElementById('prizeImg');
+    const closeBtn = document.getElementById('closeBtn');
+
+    let animating = false;
+
+    function startSpin(){
+      if(animating) return;
+      animating = true;
+      centerBtn.style.pointerEvents = 'none';
+      spinBtn.disabled = true;
+      const chosen = weightedChoice();
+
+      // 每个扇区角度相等
+      const targetSectorMid = chosen * sectorAngle + sectorAngle/2; // 相对于 canvas 0度（正右）
+      // 计算 rotationToAdd 使 sectorMid 对准 90deg（12点）
+      const cur = rotation % 360;
+      let rotationToAdd = (90 - (cur + targetSectorMid));
+      rotationToAdd = ((rotationToAdd % 360) + 360) % 360;
+
+      // 添加额外整圈
+      const extra = 5 + Math.floor(Math.random()*3);
+      const targetRotation = rotation + rotationToAdd + extra*360;
+
+      // 使用物理感的减速：用自定义 easing 模拟惯性（cubic ease-out already）
+      const duration = 3000;
+      const start = performance.now();
+      const from = rotation;
+
+      function loop(now){
+        const t = Math.min((now - start)/duration, 1);
+        // easeOutQuint for snappier start and smooth end
+        const ease = 1 - Math.pow(1 - t, 5);
+        rotation = from + (targetRotation - from) * ease;
+        drawWheel(rotation);
+        if(t < 1) requestAnimationFrame(loop);
+        else {
+          rotation = targetRotation % 360;
+          drawWheel(rotation);
+          showResult(chosen);
+          animating = false;
+          centerBtn.style.pointerEvents = 'auto';
+          spinBtn.disabled = false;
+        }
+      }
+      requestAnimationFrame(loop);
+    }
+
+    centerBtn.addEventListener('click', startSpin);
+    spinBtn.addEventListener('click', startSpin);
+
+    function showResult(idx){
+      const p = prizes[idx];
+      prizeText.textContent = p.desc;
+      prizeImg.src = p.img;
+      modal.classList.add('show');
+      modal.setAttribute('aria-hidden','false');
+      startFireworks();
+    }
+
+    closeBtn.addEventListener('click', ()=>{
+      modal.classList.remove('show');
+      modal.setAttribute('aria-hidden','true');
+      stopFireworks();
+    });
+
+    modal.addEventListener('click',(e)=>{ if(e.target===modal) closeBtn.click(); });
+
+    // 强化烟花效果
+    const fx = document.getElementById('fx');
+    const fctx = fx.getContext('2d');
+    let fw = window.innerWidth, fh = window.innerHeight;
+    fx.width = fw; fx.height = fh;
+    window.addEventListener('resize', ()=>{ fw=window.innerWidth; fh=window.innerHeight; fx.width=fw; fx.height=fh; });
+
+    let particles = [];
+    function rand(min,max){return Math.random()*(max-min)+min}
+
+    function createBigBurst(x,y){
+      // larger, multi-layered bursts
+      const layers = 3 + Math.floor(Math.random()*3);
+      const colors = ['#ffd54d','#ff6b6b','#9be15d','#00e5ff','#b389ff','#ff9aa2','#ffd580'];
+      for(let L=0; L<layers; L++){
+        const count = 30 + Math.floor(Math.random()*60);
+        for(let i=0;i<count;i++){
+          const angle = Math.random()*Math.PI*2;
+          const speed = rand(1.6 + L, 4.6 + L*1.2);
+          particles.push({
+            x:x, y:y,
+            vx:Math.cos(angle)*speed, vy:Math.sin(angle)*speed - (L*0.2),
+            life: 60 + Math.floor(Math.random()*80),
+            col: colors[Math.floor(Math.random()*colors.length)],
+            size: 2 + Math.random()*4,
+            decay: 0.96 - Math.random()*0.02
+          });
+        }
+      }
+      // add sparkles
+      for(let s=0;s<40;s++){
+        particles.push({
+          x:x + rand(-10,10), y:y + rand(-10,10),
+          vx:rand(-3,3), vy:rand(-6,-2),
+          life: 40 + Math.floor(Math.random()*40),
+          col: '#fff', size: 1 + Math.random()*2, decay: 0.94
+        });
+      }
+    }
+
+    let fxInterval = null;
+    function startFireworks(){ if(fxInterval) return;
+      // burst left and right sides and center, repeat a few times
+      let times = 0;
+      fxInterval = setInterval(()=>{
+        const leftX = rand(fw*0.15, fw*0.35), rightX = rand(fw*0.65, fw*0.85);
+        const y = rand(fh*0.15, fh*0.45);
+        createBigBurst(leftX, y);
+        createBigBurst(rightX, y);
+        createBigBurst(fw*0.5, y*0.8);
+        times++;
+        if(times>6){ clearInterval(fxInterval); fxInterval=null; }
+      }, 420);
+      runFx();
+    }
+    function stopFireworks(){ clearInterval(fxInterval); fxInterval = null; }
+
+    function runFx(){
+      fctx.clearRect(0,0,fw,fh);
+      for(let i=particles.length-1;i>=0;i--){
+        const p = particles[i];
+        p.x += p.vx; p.y += p.vy; p.vy += 0.02;
+        p.vx *= p.decay; p.vy *= p.decay;
+        p.life--;
+        fctx.globalCompositeOperation = 'lighter';
+        fctx.globalAlpha = Math.max(0, p.life/120);
+        fctx.fillStyle = p.col;
+        fctx.beginPath(); fctx.arc(p.x,p.y,p.size,0,Math.PI*2); fctx.fill();
+        if(p.life<=0) particles.splice(i,1);
+      }
+      fctx.globalAlpha = 1; fctx.globalCompositeOperation = 'source-over';
+      requestAnimationFrame(runFx);
+    }
+
+    // small touch to enable mobile active state
+    document.addEventListener('touchstart', ()=>{});
+  </script>
+</body>
+</html>
